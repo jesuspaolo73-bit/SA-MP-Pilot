@@ -32,7 +32,7 @@ func TestConnectionMessages(t *testing.T) {
 		err  error
 		want string
 	}{
-		{raknet.ErrAttemptFailed, "The server didn't respond."},
+		{raknet.ErrAttemptFailed, "The server reported a failed connection attempt."},
 		{samp.ErrBadVersion, "Connection rejected: incorrect client version."},
 		{samp.ErrBadNickname, "Connection rejected: nickname must be 3-20 characters and use only a-z, A-Z, or 0-9."},
 		{samp.ErrBadMod, "Connection rejected: bad client mod version."},
@@ -43,7 +43,10 @@ func TestConnectionMessages(t *testing.T) {
 		{raknet.ErrBanned, "You are banned from this server."},
 		{raknet.ErrInvalidPassword, "Wrong server password."},
 		{raknet.ErrConnectionLost, "Lost connection to the server."},
-		{context.DeadlineExceeded, "The server didn't respond."},
+		{context.DeadlineExceeded, "The server didn't respond (timeout)."},
+		{&domain.ConnectionStageError{Stage: "Initial RakNet handshake", Err: context.DeadlineExceeded}, "The server didn't respond (timeout). [Stage: Initial RakNet handshake]"},
+		{&domain.ConnectionStageError{Stage: "Connection acceptance", Err: raknet.ErrAttemptFailed}, "The server reported a failed connection attempt. [Stage: Connection acceptance]"},
+		{&domain.ConnectionStageError{Stage: "Connection acceptance", Err: raknet.ErrBanned}, "You are banned from this server. [Stage: Connection acceptance]"},
 	}
 	for _, test := range tests {
 		if got := connectionMessage(test.err); got != test.want {

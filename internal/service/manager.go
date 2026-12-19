@@ -781,6 +781,10 @@ func retryConnectionMessage(err error) string {
 	}
 }
 func connectionMessage(err error) string {
+	var stage *domain.ConnectionStageError
+	if errors.As(err, &stage) {
+		return connectionMessage(stage.Err) + " [Stage: " + stage.Stage + "]"
+	}
 	switch {
 	case errors.Is(err, samp.ErrBadVersion):
 		return "Connection rejected: incorrect client version."
@@ -804,8 +808,10 @@ func connectionMessage(err error) string {
 		return "You are banned from this server."
 	case errors.Is(err, raknet.ErrInvalidPassword):
 		return "Wrong server password."
-	case errors.Is(err, raknet.ErrAttemptFailed), errors.Is(err, context.DeadlineExceeded):
-		return "The server didn't respond."
+	case errors.Is(err, raknet.ErrAttemptFailed):
+		return "The server reported a failed connection attempt."
+	case errors.Is(err, context.DeadlineExceeded):
+		return "The server didn't respond (timeout)."
 	case err == nil:
 		return "Server closed the connection."
 	default:
