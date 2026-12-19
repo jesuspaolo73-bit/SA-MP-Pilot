@@ -904,6 +904,7 @@ func TestChangingActiveInstanceVersionReconnects(t *testing.T) {
 
 func TestVersionSaveSucceedsWhenReconnectLogResetFails(t *testing.T) {
 	m := newManager(t)
+	m.logDir = filepath.Join(t.TempDir(), "logs")
 	server, err := m.Create(domain.Server{Host: "127.0.0.1", Port: 7777, Nickname: "Alpha"})
 	if err != nil {
 		t.Fatal(err)
@@ -912,11 +913,21 @@ func TestVersionSaveSucceedsWhenReconnectLogResetFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Disconnect(server.Server.ID)
-	file := filepath.Join(t.TempDir(), "not-a-directory")
-	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	m.logDir = file
+	// Keep the manager configuration immutable after Connect starts workers.
+	// Replace the log file with a directory while holding the instance lock,
+	// so appending a log entry cannot race with the failure setup.
+	i, _ := m.find(server.Server.ID)
+	func() {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		path := m.instanceLogPath(server.Server.ID)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}()
 	server.Server.Version = domain.Version03DLR1
 	snapshot, err := m.Update(server.Server.ID, server.Server)
 	if err != nil {
