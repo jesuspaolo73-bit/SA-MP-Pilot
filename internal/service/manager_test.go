@@ -32,7 +32,7 @@ func TestConnectionMessages(t *testing.T) {
 		err  error
 		want string
 	}{
-		{raknet.ErrAttemptFailed, "The server didn't respond."},
+		{raknet.ErrAttemptFailed, "The server reported a failed connection attempt."},
 		{samp.ErrBadVersion, "Connection rejected: incorrect client version."},
 		{samp.ErrBadNickname, "Connection rejected: nickname must be 3-20 characters and use only a-z, A-Z, or 0-9."},
 		{samp.ErrBadMod, "Connection rejected: bad client mod version."},
@@ -43,7 +43,10 @@ func TestConnectionMessages(t *testing.T) {
 		{raknet.ErrBanned, "You are banned from this server."},
 		{raknet.ErrInvalidPassword, "Wrong server password."},
 		{raknet.ErrConnectionLost, "Lost connection to the server."},
-		{context.DeadlineExceeded, "The server didn't respond."},
+		{context.DeadlineExceeded, "The server didn't respond (timeout)."},
+		{&domain.ConnectionStageError{Stage: "Initial RakNet handshake", Err: context.DeadlineExceeded}, "The server didn't respond (timeout). [Stage: Initial RakNet handshake]"},
+		{&domain.ConnectionStageError{Stage: "Connection acceptance", Err: raknet.ErrAttemptFailed}, "The server reported a failed connection attempt. [Stage: Connection acceptance]"},
+		{&domain.ConnectionStageError{Stage: "Connection acceptance", Err: raknet.ErrBanned}, "You are banned from this server. [Stage: Connection acceptance]"},
 	}
 	for _, test := range tests {
 		if got := connectionMessage(test.err); got != test.want {
@@ -901,6 +904,7 @@ func TestChangingActiveInstanceVersionReconnects(t *testing.T) {
 
 func TestVersionSaveSucceedsWhenReconnectLogResetFails(t *testing.T) {
 	m := newManager(t)
+	m.logDir = filepath.Join(t.TempDir(), "logs")
 	server, err := m.Create(domain.Server{Host: "127.0.0.1", Port: 7777, Nickname: "Alpha"})
 	if err != nil {
 		t.Fatal(err)
@@ -909,11 +913,21 @@ func TestVersionSaveSucceedsWhenReconnectLogResetFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Disconnect(server.Server.ID)
-	file := filepath.Join(t.TempDir(), "not-a-directory")
-	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	m.logDir = file
+	// Keep the manager configuration immutable after Connect starts workers.
+	// Replace the log file with a directory while holding the instance lock,
+	// so appending a log entry cannot race with the failure setup.
+	i, _ := m.find(server.Server.ID)
+	func() {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		path := m.instanceLogPath(server.Server.ID)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}()
 	server.Server.Version = domain.Version03DLR1
 	snapshot, err := m.Update(server.Server.ID, server.Server)
 	if err != nil {

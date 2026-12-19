@@ -3,9 +3,12 @@ package raknet
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"net"
 	"testing"
 	"time"
+
+	"github.com/SA-MP-Android/SA-MP-Pilot/internal/domain"
 )
 
 const testCookie uint16 = 0x1234
@@ -141,8 +144,25 @@ func TestDialCancellation(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, e = Dial(ctx, server.LocalAddr().String(), ""); e == nil {
-		t.Fatal("expected timeout")
+	if _, e = Dial(ctx, server.LocalAddr().String(), ""); !errors.Is(e, context.DeadlineExceeded) {
+		t.Fatalf("expected timeout, got %v", e)
+	}
+	var stage *domain.ConnectionStageError
+	if !errors.As(e, &stage) || stage.Stage != "Initial RakNet handshake" {
+		t.Fatalf("expected initial handshake stage, got %v", e)
+	}
+}
+
+func TestDialAlreadyCanceled(t *testing.T) {
+	server, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err = Dial(ctx, server.LocalAddr().String(), ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
 	}
 }
 

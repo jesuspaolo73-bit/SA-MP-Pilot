@@ -432,13 +432,17 @@ func DialClientWithOptions(ctx context.Context, address, nickname, password, cha
 		packet, readErr := conn.Read(handshakeCtx)
 		if readErr != nil {
 			c.Close()
-			return nil, readErr
+			return nil, &domain.ConnectionStageError{Stage: "Connection acceptance", Err: readErr}
+		}
+		if len(packet) == 0 {
+			c.Close()
+			return nil, &domain.ConnectionStageError{Stage: "Connection acceptance", Err: ErrMalformedPacket}
 		}
 		switch packet[0] {
 		case packetAuthKey:
 			if readErr = c.handleAuth(packet); readErr != nil {
 				c.Close()
-				return nil, readErr
+				return nil, &domain.ConnectionStageError{Stage: "SA-MP authentication", Err: readErr}
 			}
 		case raknet.PacketConnectionAccepted:
 			accepted = packet
@@ -446,12 +450,12 @@ func DialClientWithOptions(ctx context.Context, address, nickname, password, cha
 	}
 	if len(accepted) < 13 {
 		c.Close()
-		return nil, ErrMalformedPacket
+		return nil, &domain.ConnectionStageError{Stage: "Connection acceptance", Err: ErrMalformedPacket}
 	}
 	rpc := buildClientJoinRPC(version, string(encoded), clientGPCI, binary.LittleEndian.Uint32(accepted[9:13]))
 	if e = conn.Write(ctx, rpc, raknet.Reliable); e != nil {
 		conn.Close()
-		return nil, e
+		return nil, &domain.ConnectionStageError{Stage: "SA-MP join request", Err: e}
 	}
 	c.initEventDispatcher()
 	go c.run()

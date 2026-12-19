@@ -8,6 +8,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/SA-MP-Android/SA-MP-Pilot/internal/domain"
 )
 
 const (
@@ -123,15 +125,15 @@ func Dial(ctx context.Context, address, password string) (*Conn, error) {
 	}
 	remote, e := net.ResolveUDPAddr("udp", address)
 	if e != nil {
-		return nil, e
+		return nil, &domain.ConnectionStageError{Stage: "Address resolution", Err: e}
 	}
 	udp, e := net.DialUDP("udp", nil, remote)
 	if e != nil {
-		return nil, e
+		return nil, &domain.ConnectionStageError{Stage: "UDP socket", Err: e}
 	}
 	if e = offlineHandshake(ctx, udp, uint16(remote.Port)); e != nil {
 		udp.Close()
-		return nil, e
+		return nil, &domain.ConnectionStageError{Stage: "Initial RakNet handshake", Err: e}
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	c := &Conn{udp: udp, ctx: runCtx, cancel: cancel, disconnect: make(chan struct{}), send: make(chan outbound, outboundQueueSize), recv: make(chan []byte, inboundQueueSize), ready: make(chan error, 1), done: make(chan struct{}), remotePort: uint16(remote.Port)}
@@ -145,11 +147,27 @@ func offlineHandshake(ctx context.Context, udp *net.UDPConn, port uint16) error 
 	ticker := time.NewTicker(offlineRetryInterval)
 	defer ticker.Stop()
 	for {
-		_ = udp.SetReadDeadline(time.Now().Add(offlineRetryInterval))
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		deadline := time.Now().Add(offlineRetryInterval)
+		if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+			deadline = ctxDeadline
+		}
+		if err := udp.SetReadDeadline(deadline); err != nil {
+			return err
+		}
 		if _, e := udp.Write(encodeSAMPDatagram(request, port)); e != nil {
 			return e
 		}
 		n, e := udp.Read(buffer)
+		if e != nil {
+			// Preserve socket errors rather than reporting every network failure as a timeout.
+			var netErr net.Error
+			if !errors.As(e, &netErr) || !netErr.Timeout() {
+				return e
+			}
+		}
 		if e == nil && n >= 2 {
 			switch buffer[0] {
 			case packetOpenConnectionReply:
